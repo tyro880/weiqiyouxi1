@@ -52,13 +52,91 @@
             box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
             border-radius: 4px;
         }
+
+        .button-container {
+            display: flex;
+            gap: 15px;
+            margin-bottom: 15px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+
+        .game-button {
+            padding: 10px 25px;
+            font-size: 16px;
+            font-weight: bold;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            font-family: 'Microsoft YaHei', 'SimHei', sans-serif;
+        }
+
+        .btn-reset {
+            background-color: #4CAF50;
+            color: white;
+        }
+
+        .btn-reset:hover {
+            background-color: #45a049;
+            transform: translateY(-2px);
+        }
+
+        .btn-exit {
+            background-color: #f44336;
+            color: white;
+        }
+
+        .btn-exit:hover {
+            background-color: #da190b;
+            transform: translateY(-2px);
+        }
+
+        .btn-resign {
+            background-color: #ff9800;
+            color: white;
+        }
+
+        .btn-resign:hover {
+            background-color: #e68900;
+            transform: translateY(-2px);
+        }
+
+        .btn-pass {
+            background-color: #2196F3;
+            color: white;
+        }
+
+        .btn-pass:hover {
+            background-color: #1976D2;
+            transform: translateY(-2px);
+        }
+
+        .capture-display {
+            font-size: 20px;
+            font-weight: bold;
+            margin-top: 20px;
+            text-align: center;
+            padding: 10px 30px;
+            background-color: #fff;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+            color: #333;
+        }
     </style>
 </head>
 <body>
+    <div class="button-container">
+        <button class="game-button btn-reset" onclick="resetGame()">重新开始</button>
+        <button class="game-button btn-exit" onclick="exitGame()">退出游戏</button>
+        <button class="game-button btn-resign" onclick="resign()">认输</button>
+        <button class="game-button btn-pass" onclick="pass()">停一手</button>
+    </div>
     <div class="turn-display turn-black" id="turnDisplay">当前回合：黑棋</div>
     <div class="board-container">
         <canvas id="goBoard"></canvas>
     </div>
+    <div class="capture-display" id="captureDisplay">黑方提 0 子，白方提 0 子</div>
 
     <script>
         const canvas = document.getElementById('goBoard');
@@ -78,6 +156,12 @@
 
         let currentPlayer = 'black';
         let boardState = [];
+        let blackCaptures = 0;
+        let whiteCaptures = 0;
+        let koPosition = null;
+        let isGameLocked = false;
+        let blackPassed = false;
+        let whitePassed = false;
 
         function initBoard() {
             boardState = [];
@@ -87,6 +171,69 @@
                     boardState[i][j] = null;
                 }
             }
+            blackCaptures = 0;
+            whiteCaptures = 0;
+            koPosition = null;
+            isGameLocked = false;
+            blackPassed = false;
+            whitePassed = false;
+            currentPlayer = 'black';
+        }
+
+        function getNeighbors(col, row) {
+            const neighbors = [];
+            if (col > 0) neighbors.push([col - 1, row]);
+            if (col < BOARD_SIZE - 1) neighbors.push([col + 1, row]);
+            if (row > 0) neighbors.push([col, row - 1]);
+            if (row < BOARD_SIZE - 1) neighbors.push([col, row + 1]);
+            return neighbors;
+        }
+
+        function getGroup(col, row, board) {
+            const color = board[col][row];
+            if (!color) return { stones: [], liberties: 0 };
+
+            const visited = new Set();
+            const group = [];
+            const liberties = new Set();
+            const queue = [[col, row]];
+
+            while (queue.length > 0) {
+                const [c, r] = queue.shift();
+                const key = `${c},${r}`;
+                if (visited.has(key)) continue;
+
+                visited.add(key);
+                group.push([c, r]);
+
+                const neighbors = getNeighbors(c, r);
+                for (const [nc, nr] of neighbors) {
+                    const nKey = `${nc},${nr}`;
+                    if (board[nc][nr] === null) {
+                        liberties.add(nKey);
+                    } else if (board[nc][nr] === color && !visited.has(nKey)) {
+                        queue.push([nc, nr]);
+                    }
+                }
+            }
+
+            return { stones: group, liberties: liberties.size };
+        }
+
+        function getLiberties(col, row, board) {
+            const group = getGroup(col, row, board);
+            return group.liberties;
+        }
+
+        function copyBoard(board) {
+            const newBoard = [];
+            for (let i = 0; i < BOARD_SIZE; i++) {
+                newBoard[i] = [];
+                for (let j = 0; j < BOARD_SIZE; j++) {
+                    newBoard[i][j] = board[i][j];
+                }
+            }
+            return newBoard;
         }
 
         function drawBoard() {
@@ -192,13 +339,84 @@
         }
 
         function placeStone(col, row) {
+            if (isGameLocked) {
+                return false;
+            }
+
             if (boardState[col][row]) {
                 alert('此处已有棋子，请另选位置');
                 return false;
             }
 
+            if (koPosition && koPosition.col === col && koPosition.row === row) {
+                alert('打劫，需隔一手');
+                return false;
+            }
+
+            const tempBoard = copyBoard(boardState);
+            tempBoard[col][row] = currentPlayer;
+
+            const opponent = currentPlayer === 'black' ? 'white' : 'black';
+            const capturedStones = [];
+
+            const neighbors = getNeighbors(col, row);
+            for (const [nc, nr] of neighbors) {
+                if (tempBoard[nc][nr] === opponent) {
+                    const group = getGroup(nc, nr, tempBoard);
+                    if (group.liberties === 0) {
+                        for (const [sc, sr] of group.stones) {
+                            const key = `${sc},${sr}`;
+                            if (!capturedStones.find(s => s[0] === sc && s[1] === sr)) {
+                                capturedStones.push([sc, sr]);
+                            }
+                        }
+                    }
+                }
+            }
+
+            for (const [sc, sr] of capturedStones) {
+                tempBoard[sc][sr] = null;
+            }
+
+            const selfGroup = getGroup(col, row, tempBoard);
+            if (selfGroup.liberties === 0) {
+                alert('自杀禁着');
+                return false;
+            }
+
             boardState[col][row] = currentPlayer;
-            drawStone(col, row, currentPlayer);
+
+            if (capturedStones.length > 0) {
+                for (const [sc, sr] of capturedStones) {
+                    boardState[sc][sr] = null;
+                }
+
+                if (currentPlayer === 'black') {
+                    blackCaptures += capturedStones.length;
+                } else {
+                    whiteCaptures += capturedStones.length;
+                }
+
+                if (capturedStones.length === 1) {
+                    const [capturedCol, capturedRow] = capturedStones[0];
+                    const newSelfGroup = getGroup(col, row, boardState);
+                    if (newSelfGroup.liberties === 1) {
+                        koPosition = { col: capturedCol, row: capturedRow };
+                    } else {
+                        koPosition = null;
+                    }
+                } else {
+                    koPosition = null;
+                }
+            } else {
+                koPosition = null;
+            }
+
+            blackPassed = false;
+            whitePassed = false;
+
+            drawBoard();
+            updateCaptureDisplay();
 
             currentPlayer = currentPlayer === 'black' ? 'white' : 'black';
             updateTurnDisplay();
@@ -211,6 +429,53 @@
             turnDisplay.className = `turn-display ${currentPlayer === 'black' ? 'turn-black' : 'turn-white'}`;
         }
 
+        function updateCaptureDisplay() {
+            const captureDisplay = document.getElementById('captureDisplay');
+            if (captureDisplay) {
+                captureDisplay.textContent = `黑方提 ${blackCaptures} 子，白方提 ${whiteCaptures} 子`;
+            }
+        }
+
+        function resetGame() {
+            initBoard();
+            drawBoard();
+            updateTurnDisplay();
+            updateCaptureDisplay();
+            alert('新的一局开始');
+        }
+
+        function exitGame() {
+            isGameLocked = true;
+            alert('感谢游玩');
+        }
+
+        function resign() {
+            if (isGameLocked) return;
+            isGameLocked = true;
+            const winner = currentPlayer === 'black' ? '白方' : '黑方';
+            const loser = currentPlayer === 'black' ? '黑方' : '白方';
+            alert(`${loser}认输，${winner}获胜！`);
+        }
+
+        function pass() {
+            if (isGameLocked) return;
+
+            if (currentPlayer === 'black') {
+                blackPassed = true;
+            } else {
+                whitePassed = true;
+            }
+
+            if (blackPassed && whitePassed) {
+                isGameLocked = true;
+                alert('对局结束，请计算胜负');
+            } else {
+                currentPlayer = currentPlayer === 'black' ? 'white' : 'black';
+                updateTurnDisplay();
+                alert(`${currentPlayer === 'black' ? '黑棋' : '白棋'}停一手，轮到${currentPlayer === 'black' ? '黑棋' : '白棋'}`);
+            }
+        }
+
         canvas.addEventListener('click', function(event) {
             const pos = getBoardPosition(event.clientX, event.clientY);
             if (pos) {
@@ -220,6 +485,7 @@
 
         initBoard();
         drawBoard();
+        updateCaptureDisplay();
     </script>
 </body>
 </html>
